@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Météo">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌤️</text></svg>">
+<title>Météo Matin</title>
+<style>
+:root { --bg: linear-gradient(135deg, #667eea 0%, #764ba2 100%); --text: #fff; }
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
+  background: var(--bg); color: var(--text);
+  min-height: 100vh; min-height: 100dvh;
+  padding: env(safe-area-inset-top, 20px) 16px env(safe-area-inset-bottom, 20px);
+  transition: background 0.6s;
+}
+body.sunny   { --bg: linear-gradient(135deg, #f6d365 0%, #fda085 100%); }
+body.cloudy  { --bg: linear-gradient(135deg, #a1c4fd 0%, #c2e9fb 100%); }
+body.rainy   { --bg: linear-gradient(135deg, #4facfe 0%, #00f2fe 100%); }
+body.snowy   { --bg: linear-gradient(135deg, #e6e9f0 0%, #eef1f5 100%); --text: #333; }
+body.stormy  { --bg: linear-gradient(135deg, #434343 0%, #000000 100%); }
+body.foggy   { --bg: linear-gradient(135deg, #d7d2cc 0%, #606c88 100%); }
+
+.container { max-width: 500px; margin: 0 auto; }
+
+.card {
+  background: rgba(255,255,255,0.15);
+  backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px);
+  border-radius: 20px; padding: 22px; margin-bottom: 14px;
+  border: 1px solid rgba(255,255,255,0.2);
+}
+
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; opacity: 0.7; margin-bottom: 10px; }
+
+.header-city { font-size: 24px; font-weight: 600; }
+.header-date { font-size: 14px; opacity: 0.7; margin-top: 2px; }
+
+.current { text-align: center; padding: 5px 0; }
+.current-icon { font-size: 64px; }
+.current-temp { font-size: 76px; font-weight: 100; line-height: 1; }
+.current-desc { font-size: 18px; font-weight: 500; margin: 4px 0; }
+.current-feels { font-size: 14px; opacity: 0.7; }
+
+.mini-stats { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 14px; text-align: center; }
+.mini-stat-label { font-size: 10px; text-transform: uppercase; opacity: 0.5; }
+.mini-stat-value { font-size: 15px; font-weight: 600; margin-top: 2px; }
+
+.hourly-scroll { overflow-x: auto; white-space: nowrap; padding: 8px 0; -webkit-overflow-scrolling: touch; }
+.hour {
+  display: inline-block; text-align: center; min-width: 56px; padding: 6px 2px;
+  border-radius: 16px; margin-right: 2px;
+}
+.hour.now { background: rgba(255,255,255,0.2); }
+.hour-time { font-size: 12px; opacity: 0.7; }
+.hour-icon { font-size: 24px; margin: 4px 0; }
+.hour-temp { font-size: 14px; font-weight: 600; }
+.hour-rain { font-size: 10px; color: #7ec8e3; }
+.hour-wind { font-size: 10px; opacity: 0.5; }
+
+.summary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.summary-item {
+  padding: 10px 12px; background: rgba(255,255,255,0.1);
+  border-radius: 12px; font-size: 14px;
+}
+.summary-item strong { display: block; font-size: 16px; margin-top: 2px; }
+
+.advice-item { padding: 8px 0; font-size: 15px; line-height: 1.4; }
+.advice-section { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.15); }
+.advice-section-title { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; opacity: 0.5; margin-bottom: 6px; }
+
+.loading { text-align: center; padding: 40px 20px; }
+.loading-spinner { font-size: 48px; animation: spin 2s linear infinite; display: inline-block; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading-text { margin-top: 16px; font-size: 16px; opacity: 0.8; }
+
+.refresh-btn {
+  display: block; width: 100%; padding: 14px; margin-top: 10px;
+  background: rgba(255,255,255,0.2); border: none; color: inherit;
+  border-radius: 14px; font-size: 15px; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.refresh-btn:active { background: rgba(255,255,255,0.35); }
+
+.error { text-align: center; padding: 30px; }
+.error-icon { font-size: 48px; }
+.error-text { margin-top: 10px; font-size: 15px; opacity: 0.8; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="container" id="app">
+  <div class="loading">
+    <div class="loading-spinner">🌍</div>
+    <div class="loading-text">Localisation en cours...</div>
+  </div>
+</div>
+
+<script>
+// ── Données WMO ──────────────────────────────────────────────────────────
+const WMO = {
+  0:["Ciel dégagé","☀️","sunny"],1:["Peu nuageux","🌤️","sunny"],
+  2:["Partiellement nuageux","⛅","cloudy"],3:["Couvert","☁️","cloudy"],
+  45:["Brouillard","🌫️","foggy"],48:["Brouillard givrant","🌫️","foggy"],
+  51:["Bruine légère","🌦️","rainy"],53:["Bruine","🌦️","rainy"],55:["Bruine forte","🌧️","rainy"],
+  61:["Pluie légère","🌦️","rainy"],63:["Pluie","🌧️","rainy"],65:["Pluie forte","🌧️","rainy"],
+  66:["Pluie verglaçante","🧊","snowy"],67:["Pluie verglaçante forte","🧊","snowy"],
+  71:["Neige légère","🌨️","snowy"],73:["Neige","❄️","snowy"],75:["Neige forte","❄️","snowy"],
+  77:["Grains de neige","🌨️","snowy"],
+  80:["Averses légères","🌦️","rainy"],81:["Averses","🌧️","rainy"],82:["Averses violentes","🌧️","rainy"],
+  85:["Averses de neige","🌨️","snowy"],86:["Fortes averses de neige","❄️","snowy"],
+  95:["Orage","⛈️","stormy"],96:["Orage grêle","⛈️","stormy"],99:["Orage violent","⛈️","stormy"],
+};
+function wmo(code) { return WMO[code] || ["Inconnu","🌡️","cloudy"]; }
+
+// ── Date FR ──────────────────────────────────────────────────────────────
+const JOURS = ["Dimanche","Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi"];
+const MOIS = ["janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"];
+function dateFR() {
+  const d = new Date();
+  return `${JOURS[d.getDay()]} ${d.getDate()} ${MOIS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+// ── Géolocalisation ─────────────────────────────────────────────────────
+const VINCENNES = { lat: 48.8474, lon: 2.4392, city: "Vincennes" };
+
+async function getLocation() {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) { resolve(VINCENNES); return; }
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const {latitude: lat, longitude: lon} = pos.coords;
+        let city = VINCENNES.city;
+        try {
+          const r = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&accept-language=fr`);
+          const d = await r.json();
+          city = d.address?.city || d.address?.town || d.address?.village || d.address?.municipality || city;
+        } catch(e) {}
+        resolve({lat, lon, city});
+      },
+      () => resolve(VINCENNES),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  });
+}
+
+// ── Météo ────────────────────────────────────────────────────────────────
+async function fetchWeather(lat, lon) {
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}`
+    + `&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m,precipitation`
+    + `&hourly=temperature_2m,weather_code,precipitation_probability,wind_speed_10m,apparent_temperature`
+    + `&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,weather_code`
+    + `&timezone=auto&forecast_days=1`;
+  const r = await fetch(url);
+  return r.json();
+}
+
+// ── Conseils vestimentaires ─────────────────────────────────────────────
+function getAdvice(data) {
+  const d = data.daily, h = data.hourly;
+  const tempMax = d.temperature_2m_max[0], tempMin = d.temperature_2m_min[0];
+  const precipSum = d.precipitation_sum[0], precipProb = d.precipitation_probability_max[0];
+  const windMax = d.wind_speed_10m_max[0], uvMax = d.uv_index_max[0];
+  const wCode = d.weather_code[0];
+
+  // Ressentis 7h-21h
+  const felts = [];
+  h.time.forEach((t,i) => {
+    const hr = parseInt(t.split("T")[1]);
+    if (hr >= 7 && hr <= 21) felts.push(h.apparent_temperature[i]);
+  });
+  const feltMin = felts.length ? Math.min(...felts) : tempMin;
+  const feltMax = felts.length ? Math.max(...felts) : tempMax;
+
+  const top = [], bottom = [], shoes = [], accessories = [];
+
+  // ── Haut du corps (seuils relevés — frileuse) ──
+  if (feltMin < 3) top.push("🧥 Manteau d'hiver bien chaud / doudoune épaisse + pull chaud dessous");
+  else if (feltMin < 8) top.push("🧥 Manteau chaud / doudoune + pull chaud");
+  else if (feltMin < 15) top.push("🧥 Manteau épais + pull chaud");
+  else if (feltMin < 20) top.push("👔 Veste légère + pull ou gilet");
+  else if (feltMin < 25) top.push("👕 T-shirt / haut léger");
+  else top.push("👕 Haut très léger / débardeur");
+
+  if ((tempMax - tempMin) > 10) top.push("🔄 Grande amplitude — prévoyez des couches superposables");
+
+  // ── Bas du corps (seuils relevés) ──
+  if (feltMin < 10) bottom.push("👖 Pantalon chaud (jean épais, pantalon doublé)");
+  else if (feltMin < 18) bottom.push("👖 Pantalon classique");
+  else if (feltMax > 28 && precipProb < 20) bottom.push("🩳 Short / jupe / robe légère");
+  else if (feltMax > 24 && precipProb < 30) bottom.push("🩳 Short ou pantalon léger");
+  else bottom.push("👖 Pantalon classique");
+
+  // ── Chaussures ──
+  const isSnow = [71,73,75,77,85,86].includes(wCode);
+  const isIce = [66,67].includes(wCode);
+  const isHeavyRain = [63,65,81,82].includes(wCode) || precipSum > 5;
+  const isLightRain = [51,53,55,61,80].includes(wCode) || (precipProb >= 40 && precipSum > 0);
+  const isStorm = [95,96,99].includes(wCode);
+
+  if (isSnow && feltMin < -2) shoes.push("🥾 Après-ski / bottes fourrées");
+  else if (isSnow || isIce) shoes.push("🥾 Bottes imperméables antidérapantes");
+  else if (isHeavyRain || isStorm) shoes.push("🥾 Bottes de pluie");
+  else if (isLightRain || precipProb >= 40) shoes.push("👟 Baskets étanches");
+  else if (feltMax > 28 && precipProb < 20) shoes.push("🩴 Sandales / chaussures ouvertes");
+  else if (feltMax > 22 && precipProb < 20) shoes.push("👟 Baskets légères");
+  else if (feltMin < 10) shoes.push("👞 Chaussures fermées chaudes");
+  else shoes.push("👞 Chaussures fermées classiques");
+
+  // ── Accessoires ──
+  if (precipProb >= 60 || precipSum > 2) accessories.push("☂️ Parapluie indispensable");
+  else if (precipProb >= 30) accessories.push("🌂 Parapluie en sac par précaution");
+
+  if (windMax > 50) accessories.push("💨 Vent fort — coupe-vent conseillé");
+  else if (windMax > 30) accessories.push("🧣 Écharpe légère si sensible au vent");
+
+  if (feltMin < 5) accessories.push("🧤 Gants + bonnet + écharpe");
+  else if (feltMin < 10) accessories.push("🧤 Gants + écharpe");
+  else if (feltMin < 15) accessories.push("🧣 Écharpe recommandée");
+
+  if (uvMax >= 6) accessories.push("🕶️ Lunettes de soleil + crème solaire (UV élevés)");
+  else if (uvMax >= 3) accessories.push("🕶️ Lunettes de soleil");
+
+  return { top, bottom, shoes, accessories, stats: {
+    feltMin: Math.round(feltMin), feltMax: Math.round(feltMax),
+    tempMin: Math.round(tempMin), tempMax: Math.round(tempMax),
+    precipProb, precipSum, windMax: Math.round(windMax), uvMax
+  }};
+}
+
+// ── Rendu ────────────────────────────────────────────────────────────────
+function render(city, data, advice) {
+  const cur = data.current, daily = data.daily, hourly = data.hourly;
+  const [nowDesc, nowIcon, nowBg] = wmo(cur.weather_code);
+  const [dayDesc, dayIcon] = wmo(daily.weather_code[0]);
+  const s = advice.stats;
+
+  document.body.className = nowBg;
+
+  const sunrise = daily.sunrise[0].split("T")[1].slice(0,5);
+  const sunset  = daily.sunset[0].split("T")[1].slice(0,5);
+  const nowHour = new Date().getHours();
+
+  // Heures
+  let hoursHTML = "";
+  for (let i = 0; i < hourly.time.length; i++) {
+    const hr = parseInt(hourly.time[i].split("T")[1]);
+    if (hr < 7 || hr > 22) continue;
+    const [,hIcon] = wmo(hourly.weather_code[i]);
+    const hTemp = Math.round(hourly.temperature_2m[i]);
+    const hRain = hourly.precipitation_probability[i];
+    const hWind = Math.round(hourly.wind_speed_10m[i]);
+    const isNow = hr === nowHour;
+    hoursHTML += `
+      <div class="hour${isNow ? ' now' : ''}">
+        <div class="hour-time">${isNow ? 'Maint.' : hr+'h'}</div>
+        <div class="hour-icon">${hIcon}</div>
+        <div class="hour-temp">${hTemp}°</div>
+        ${hRain > 0 ? `<div class="hour-rain">${hRain}%💧</div>` : ''}
+        <div class="hour-wind">${hWind} km/h</div>
+      </div>`;
+  }
+
+  // Conseils
+  function adviceSection(title, items) {
+    if (!items.length) return '';
+    return `<div class="advice-section">
+      <div class="advice-section-title">${title}</div>
+      ${items.map(a => `<div class="advice-item">${a}</div>`).join('')}
+    </div>`;
+  }
+
+  document.getElementById('app').innerHTML = `
+    <!-- En-tête -->
+    <div class="card">
+      <div class="header-city">📍 ${city}</div>
+      <div class="header-date">${dateFR()}</div>
+      <div class="current">
+        <div class="current-icon">${nowIcon}</div>
+        <div class="current-temp">${Math.round(cur.temperature_2m)}°</div>
+        <div class="current-desc">${nowDesc}</div>
+        <div class="current-feels">Ressenti ${Math.round(cur.apparent_temperature)}° · Humidité ${cur.relative_humidity_2m}%</div>
+      </div>
+      <div class="mini-stats">
+        <div><div class="mini-stat-label">Min / Max</div><div class="mini-stat-value">${s.tempMin}° / ${s.tempMax}°</div></div>
+        <div><div class="mini-stat-label">Vent</div><div class="mini-stat-value">${Math.round(cur.wind_speed_10m)} km/h</div></div>
+        <div><div class="mini-stat-label">🌅 / 🌇</div><div class="mini-stat-value">${sunrise} / ${sunset}</div></div>
+      </div>
+    </div>
+
+    <!-- Horaire -->
+    <div class="card">
+      <h2>⏱️ Heure par heure</h2>
+      <div class="hourly-scroll">${hoursHTML}</div>
+    </div>
+
+    <!-- Résumé -->
+    <div class="card">
+      <h2>${dayIcon} Résumé de la journée — ${dayDesc}</h2>
+      <div class="summary-grid">
+        <div class="summary-item">🌡️ Ressenti<strong>${s.feltMin}° → ${s.feltMax}°</strong></div>
+        <div class="summary-item">💧 Pluie<strong>${s.precipProb}% (${s.precipSum} mm)</strong></div>
+        <div class="summary-item">💨 Vent max<strong>${s.windMax} km/h</strong></div>
+        <div class="summary-item">☀️ UV max<strong>${s.uvMax}</strong></div>
+      </div>
+    </div>
+
+    <!-- Conseils -->
+    <div class="card">
+      <h2>👔 Comment s'habiller</h2>
+      ${adviceSection("Haut", advice.top)}
+      ${adviceSection("Bas", advice.bottom)}
+      ${adviceSection("Chaussures", advice.shoes)}
+      ${adviceSection("Accessoires", advice.accessories)}
+    </div>
+
+    <button class="refresh-btn" onclick="location.reload()">🔄 Actualiser</button>
+  `;
+}
+
+// ── Erreur ────────────────────────────────────────────────────────────────
+function showError(msg) {
+  document.getElementById('app').innerHTML = `
+    <div class="card error">
+      <div class="error-icon">😵</div>
+      <div class="error-text">${msg}</div>
+      <button class="refresh-btn" onclick="location.reload()" style="margin-top:20px">🔄 Réessayer</button>
+    </div>`;
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────
+async function init() {
+  try {
+    const loc = await getLocation();
+    document.querySelector('.loading-text').textContent = `${loc.city} — chargement météo...`;
+    const data = await fetchWeather(loc.lat, loc.lon);
+    const advice = getAdvice(data);
+    render(loc.city, data, advice);
+  } catch(e) {
+    showError(`Impossible de charger la météo.<br>${e.message}<br>Vérifiez votre connexion.`);
+  }
+}
+
+// Service Worker
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
+init();
+</script>
+</body>
+</html>
